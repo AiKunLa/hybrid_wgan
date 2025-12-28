@@ -5,6 +5,8 @@ import torch.optim as optim
 import torchvision
 import torchvision.transforms as transforms
 from torchvision.utils import save_image
+import matplotlib.pyplot as plt
+import numpy as np
 
 import os
 
@@ -102,11 +104,110 @@ dataloader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle
 # 随机产生100个向量，用于生成效果图
 fixed_z = torch.randn([100, z_dim]).to(device)
 
+# 记录训练损失
+d_losses = []
+g_losses = []
+d_losses_mean = []
+g_losses_mean = []
+epoch_d_losses = []
+epoch_g_losses = []
+
+
+def plot_training_curves():
+    """绘制训练损失曲线和训练稳定性图"""
+    plt.figure(figsize=(15, 10))
+    
+    # 子图1: 损失曲线
+    plt.subplot(2, 2, 1)
+    plt.plot(d_losses, label='D Loss', alpha=0.6, linewidth=0.5)
+    plt.plot(g_losses, label='G Loss', alpha=0.6, linewidth=0.5)
+    plt.plot(d_losses_mean, label='D Loss (Mean)', linewidth=2, color='red')
+    plt.plot(g_losses_mean, label='G Loss (Mean)', linewidth=2, color='blue')
+    plt.xlabel('Iteration')
+    plt.ylabel('Loss')
+    plt.title('Training Loss Curves')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # 子图2: 每轮平均损失
+    plt.subplot(2, 2, 2)
+    plt.plot(epoch_d_losses, label='D Loss per Epoch', marker='o', linewidth=2)
+    plt.plot(epoch_g_losses, label='G Loss per Epoch', marker='s', linewidth=2)
+    plt.xlabel('Epoch')
+    plt.ylabel('Loss')
+    plt.title('Average Loss per Epoch')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # 子图3: 判别器损失稳定性（滑动窗口标准差）
+    plt.subplot(2, 2, 3)
+    window_size = 100
+    if len(d_losses) > window_size:
+        d_loss_std = []
+        for i in range(len(d_losses) - window_size + 1):
+            d_loss_std.append(np.std(d_losses[i:i + window_size]))
+        plt.plot(d_loss_std, label='D Loss Std (window=100)', linewidth=2)
+        plt.xlabel('Iteration')
+        plt.ylabel('Standard Deviation')
+        plt.title('Discriminator Loss Stability')
+        plt.legend()
+        plt.grid(True, alpha=0.3)
+    
+    # 子图4: 生成器损失稳定性（滑动窗口标准差）
+    plt.subplot(2, 2, 4)
+    if len(g_losses) > window_size:
+        g_loss_std = []
+        for i in range(len(g_losses) - window_size + 1):
+            g_loss_std.append(np.std(g_losses[i:i + window_size]))
+        plt.plot(g_loss_std, label='G Loss Std (window=100)', linewidth=2)
+        plt.xlabel('Iteration')
+        plt.ylabel('Standard Deviation')
+        plt.title('Generator Loss Stability')
+        plt.legend()
+        plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.savefig('cwgan_images/training_curves.png', dpi=300, bbox_inches='tight')
+    plt.close()
+    print("训练曲线和稳定性图已保存到 cwgan_images/training_curves.png")
+
+
+def plot_loss_distribution():
+    """绘制损失分布图"""
+    plt.figure(figsize=(12, 4))
+    
+    # 子图1: 判别器损失分布
+    plt.subplot(1, 2, 1)
+    plt.hist(d_losses, bins=50, alpha=0.7, color='red', edgecolor='black')
+    plt.xlabel('D Loss')
+    plt.ylabel('Frequency')
+    plt.title('Discriminator Loss Distribution')
+    plt.grid(True, alpha=0.3)
+    
+    # 子图2: 生成器损失分布
+    plt.subplot(1, 2, 2)
+    plt.hist(g_losses, bins=50, alpha=0.7, color='blue', edgecolor='black')
+    plt.xlabel('G Loss')
+    plt.ylabel('Frequency')
+    plt.title('Generator Loss Distribution')
+    plt.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.savefig('cwgan_images/loss_distribution.png', dpi=300, bbox_inches='tight')
+    plt.close()
+    print("损失分布图已保存到 cwgan_images/loss_distribution.png")
+
+
 # 开始训练，一共训练total_epochs
 for epoch in range(total_epochs):
 
 	# 在训练阶段，把生成器设置为训练模式；对应于后面的，在测试阶段，把生成器设置为测试模式
 	generator = generator.train()
+	
+	# 记录当前epoch的损失
+	epoch_d_loss_sum = 0
+	epoch_g_loss_sum = 0
+	epoch_g_count = 0
 
 	# 训练一个epoch
 	for i, data in enumerate(dataloader):
@@ -136,10 +237,35 @@ for epoch in range(total_epochs):
 			g_loss.backward()
 			g_optimizer.step()
 
+			# 记录损失
+			d_losses.append(d_loss.item())
+			g_losses.append(g_loss.item())
+			epoch_d_loss_sum += d_loss.item()
+			epoch_g_loss_sum += g_loss.item()
+			epoch_g_count += 1
+			
+			# 计算并记录平均损失
+			d_losses_mean.append(np.mean(d_losses))
+			g_losses_mean.append(np.mean(g_losses))
+
 			# 输出损失
 			print ("[Epoch %d/%d] [Batch %d/%d] [D loss: %f] [G loss: %f]" % (epoch, total_epochs, i, len(dataloader), d_loss.item(), g_loss.item()))
+
+	# 计算并记录每轮平均损失
+	epoch_d_losses.append(epoch_d_loss_sum / len(dataloader))
+	epoch_g_losses.append(epoch_g_loss_sum / epoch_g_count if epoch_g_count > 0 else 0)
 
 	# 每训练一个epoch，把生成器设置为测试模型，生成效果图并保存
 	generator = generator.eval()
 	fixed_fake_images = generator(fixed_z)
 	save_image(fixed_fake_images, 'cwgan_images/{}.png'.format(epoch), nrow=10, normalize=True)
+	
+	# 每10个epoch保存一次训练曲线
+	if epoch % 10 == 0:
+		plot_training_curves()
+
+# 训练结束后，绘制最终的训练曲线和损失分布图
+plot_training_curves()
+plot_loss_distribution()
+
+print("训练完成！")
